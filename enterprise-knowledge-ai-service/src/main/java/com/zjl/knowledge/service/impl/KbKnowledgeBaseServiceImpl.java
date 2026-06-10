@@ -211,24 +211,31 @@ public class KbKnowledgeBaseServiceImpl implements KbKnowledgeBaseService {
 
         Map<Long, Long> docCountMap = new HashMap<>();
         List<KbKnowledgeBase> records = raw.getRecords();
-        if (records != null && !records.isEmpty()) {
-            List<Long> kbIds = records.stream().map(KbKnowledgeBase::getId).filter(Objects::nonNull).collect(Collectors.toList());
-            if (!kbIds.isEmpty()) {
-                List<Map<String, Object>> rows = kbDocumentMapper.selectMaps(
-                        Wrappers.query(KbDocument.class)
-                                .select("kb_id AS kbId", "COUNT(1) AS docCount")
-                                .eq("deleted", 0)
-                                .in("kb_id", kbIds)
-                                .groupBy("kb_id")
-                );
-                for (Map<String, Object> row : rows) {
-                    Long kbId = extractLong(row, "kbId", "kb_id", "KB_ID");
-                    Long cnt = extractLong(row, "docCount", "doc_count", "DOCCOUNT");
-                    if (kbId == null) {
-                        continue;
-                    }
-                    docCountMap.put(kbId, cnt != null ? cnt : 0L);
-                }
+        
+        // 统计所有文档，包括 kbId 为空的文档
+        List<Map<String, Object>> allRows = kbDocumentMapper.selectMaps(
+                Wrappers.query(KbDocument.class)
+                        .select("kb_id AS kbId", "COUNT(1) AS docCount")
+                        .eq("deleted", 0)
+                        .groupBy("kb_id")
+        );
+        for (Map<String, Object> row : allRows) {
+            Long kbId = extractLong(row, "kbId", "kb_id", "KB_ID");
+            Long cnt = extractLong(row, "docCount", "doc_count", "DOCCOUNT");
+            docCountMap.put(kbId, cnt != null ? cnt : 0L);
+        }
+
+        // 如果没有知识库记录但有文档，则添加一个"未分类"虚拟知识库
+        if (records == null || records.isEmpty()) {
+            Long uncategorizedCount = docCountMap.get(null);
+            if (uncategorizedCount != null && uncategorizedCount > 0) {
+                KbKnowledgeBase uncategorized = new KbKnowledgeBase();
+                uncategorized.setId(null); // 标识为虚拟知识库
+                uncategorized.setName("未分类");
+                uncategorized.setOwnerId(user.getUserId());
+                records = List.of(uncategorized);
+                raw.setRecords(records);
+                raw.setTotal(1L);
             }
         }
 

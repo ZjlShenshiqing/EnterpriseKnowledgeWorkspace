@@ -17,31 +17,49 @@ import java.util.Map;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ChunkMetadata {
 
-    /** 文档 ID */
+    /**
+     * 文档 ID
+     */
     private Long docId;
 
-    /** 原始文件名 */
+    /**
+     * 原始文件名
+     */
     private String fileName;
 
-    /** 文件访问 URL */
+    /**
+     * 文件访问 URL
+     */
     private String sourceUrl;
 
-    /** 敏感级别：ALL / ADMIN_ONLY */
+    /**
+     * 敏感级别：ALL / ADMIN_ONLY
+     */
     private String sensitivityLevel;
 
-    /** 允许访问的角色编码 */
+    /**
+     * 允许访问的角色编码
+     */
     private List<String> accessRoles;
 
-    /** 允许访问的部门 ID */
+    /**
+     * 允许访问的部门 ID
+     */
     private List<Long> accessDepartments;
 
-    /** 块序号 */
+    /**
+     * 块序号
+     */
     private int chunkIndex;
 
-    /** 在原文中的起始字符位置 */
+    /**
+     * 在原文中的起始字符位置 、
+     */
     private int startOffset;
 
-    /** 在原文中的结束字符位置 */
+    /**
+     * 在原文中的结束字符位置
+     */
     private int endOffset;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

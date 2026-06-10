@@ -7,9 +7,9 @@ spring:
   application:
     name: platform-admin-service
   datasource:
-    url: jdbc:mysql://localhost:3306/enterprise_gateway?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://127.0.0.1:3306/enterprise_gateway?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
     username: root
-    password: root
+    password: 123456
     driver-class-name: com.mysql.cj.jdbc.Driver
   sql:
     init:
@@ -38,3 +38,7 @@ mybatis-plus:
 logging:
   level:
     com.zjl.platform: debug
+    com.alibaba.nacos: warn
+    com.alibaba.nacos.client: warn
+    com.alibaba.nacos.client.config: warn
+    com.alibaba.nacos.client.config.impl: warn
