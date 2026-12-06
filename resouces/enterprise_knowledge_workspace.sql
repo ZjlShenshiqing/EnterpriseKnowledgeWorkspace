@@ -748,6 +748,7 @@ DROP TABLE IF EXISTS sys_doc_comment;
 DROP TABLE IF EXISTS sys_doc_share_link;
 DROP TABLE IF EXISTS sys_doc_collaborator;
 DROP TABLE IF EXISTS sys_todo;
+DROP TABLE IF EXISTS sys_meeting_notification;
 DROP TABLE IF EXISTS sys_meeting;
 DROP TABLE IF EXISTS wf_record;
 DROP TABLE IF EXISTS wf_task;
@@ -1041,6 +1042,17 @@ JOIN wf_template t ON n.template_id = t.id
 JOIN enterprise_gateway.sys_role r ON r.code = 'finance'
 WHERE t.code = 'expense'
   AND n.node_key = 'finance_approve';
+
+CREATE TABLE sys_meeting_notification (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    meeting_id BIGINT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    content TEXT NOT NULL,
+    is_read TINYINT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_meeting_notification_user_read (user_id, is_read, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE sys_meeting (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '主键',

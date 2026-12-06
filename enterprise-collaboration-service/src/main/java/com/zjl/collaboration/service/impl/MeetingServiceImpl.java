@@ -30,6 +30,7 @@ public class MeetingServiceImpl implements MeetingService {
     private final SysMeetingMapper meetingMapper;
     private final ZoomMeetingClient zoomClient;
     private final WorkbenchCacheNotifier workbenchCacheNotifier;
+    private final MeetingNotificationService meetingNotifications;
 
     @Override
     public List<SysMeeting> list() {
@@ -89,6 +90,7 @@ public class MeetingServiceImpl implements MeetingService {
         meeting.setStatus("confirmed");
         fillZoomInfoIfNeeded(meeting, date, startTime);
         meetingMapper.insert(meeting);
+        meetingNotifications.created(meeting);
         workbenchCacheNotifier.evictOverview(userId);
         return meeting.getId();
     }

@@ -269,6 +269,7 @@ async function handleSubmit() {
     const resp = editId.value ? await updateMeeting(editId.value, body) : await createMeeting(body)
     const result = await resp.json()
     if (result.code == 200) {
+      if (!editId.value) window.dispatchEvent(new CustomEvent('meeting:created'))
       dlgVisible.value = false
       ElMessage.success(editId.value ? '已更新' : '已创建')
       await load()

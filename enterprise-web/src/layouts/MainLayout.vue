@@ -73,14 +73,28 @@
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
           </button>
-          <el-badge :value="unread" :max="99" :hidden="unread <= 0">
-            <button class="header-btn" title="未读消息" @click="$router.push('/chats')">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-              </svg>
-            </button>
-          </el-badge>
+          <el-popover v-model:visible="notificationsOpen" placement="bottom-end" :width="340" trigger="click" @show="loadNotifications">
+            <template #reference>
+              <el-badge :value="unread + meetingUnread" :max="99" :hidden="unread + meetingUnread <= 0">
+                <button class="header-btn" title="通知">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                  </svg>
+                </button>
+              </el-badge>
+            </template>
+            <div class="notification-title">通知 <span v-if="meetingUnread">{{ meetingUnread }} 条未读</span></div>
+            <div v-if="notificationError" class="notification-empty">通知加载失败，请稍后重试</div>
+            <div v-else-if="!meetingNotifications.length" class="notification-empty">暂无会议通知</div>
+            <div v-else class="notification-list">
+              <button v-for="item in meetingNotifications" :key="item.id" class="notification-item" @click="openMeetingNotification(item)">
+                <span class="notification-dot" :class="{ read: item.isRead }"></span>
+                <span><strong>{{ item.title }}</strong><span class="notification-content">{{ item.content }}</span></span>
+              </button>
+            </div>
+            <button class="notification-chat" @click="notificationsOpen = false; router.push('/chats')">即时通讯 <span v-if="unread">({{ unread }} 条未读)</span></button>
+          </el-popover>
           <el-dropdown trigger="click" @command="handleMoreCommand">
             <button class="header-btn" title="更多">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -119,12 +133,16 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
-import { isAdminUser, readStoredAuth, getChatUnreadCount, logout as doLogout } from '../api/index.js'
+import { isAdminUser, readStoredAuth, getChatUnreadCount, getAuthHeaders, logout as doLogout } from '../api/index.js'
 import BrandLogo from '../components/BrandLogo.vue'
 
 const route = useRoute()
 const router = useRouter()
 const unread = ref(0)
+const meetingUnread = ref(0)
+const meetingNotifications = ref([])
+const notificationsOpen = ref(false)
+const notificationError = ref(false)
 const title = computed(() => route.meta?.title || '工作台')
 
 /**
@@ -184,6 +202,35 @@ let unreadTimer = null
 
 async function refreshUnread() {
   unread.value = await getChatUnreadCount()
+  await loadNotifications()
+}
+
+async function loadNotifications() {
+  try {
+    const response = await fetch('/api/notifications', { headers: getAuthHeaders() })
+    const result = await response.json()
+    if (!response.ok || String(result.code) !== '200') throw new Error('通知获取失败')
+    meetingNotifications.value = result.data?.items || []
+    meetingUnread.value = Number(result.data?.unread || 0)
+    notificationError.value = false
+  } catch {
+    notificationError.value = true
+  }
+}
+
+async function openMeetingNotification(item) {
+  try {
+    const response = await fetch(`/api/notifications/${encodeURIComponent(item.id)}/read`, {
+      method: 'POST', headers: getAuthHeaders()
+    })
+    const result = await response.json()
+    if (!response.ok || String(result.code) !== '200') throw new Error('标记已读失败')
+    await loadNotifications()
+    notificationsOpen.value = false
+    await router.push('/meetings')
+  } catch {
+    notificationError.value = true
+  }
 }
 
 /**
@@ -237,15 +284,27 @@ watch(() => route.path, () => {
 
 onMounted(() => {
   refreshUnread()
+  window.addEventListener('meeting:created', loadNotifications)
   unreadTimer = setInterval(refreshUnread, 60000)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('meeting:created', loadNotifications)
   if (unreadTimer) clearInterval(unreadTimer)
 })
 </script>
 
 <style>
+.notification-title { display: flex; justify-content: space-between; font-weight: 600; padding: 4px 4px 10px; }
+.notification-title span { color: #6b7280; font-size: 12px; font-weight: 400; }
+.notification-empty { padding: 24px 4px; text-align: center; color: #909399; }
+.notification-list { max-height: 300px; overflow-y: auto; }
+.notification-item { display: flex; gap: 10px; width: 100%; padding: 10px 4px; text-align: left; background: none; border: 0; cursor: pointer; }
+.notification-item:hover { background: #f5f7fa; }
+.notification-dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: #f56c6c; flex-shrink: 0; }
+.notification-dot.read { background: transparent; }
+.notification-content { display: block; margin-top: 4px; color: #606266; line-height: 1.5; overflow-wrap: anywhere; }
+.notification-chat { width: 100%; padding: 10px 4px 2px; text-align: left; color: #409eff; background: none; border: 0; border-top: 1px solid #ebeef5; cursor: pointer; }
 .sidebar-container {
   width: 230px;
   background: linear-gradient(180deg, #fff1f2 0%, #ecfdf5 100%);

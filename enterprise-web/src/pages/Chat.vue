@@ -615,6 +615,8 @@ async function runChat(text, files, displayContent, appendUser) {
           const d = JSON.parse(json)
           if (currentEvent === 'error') {
             msg.content = d.message || '对话处理异常，请重试。'
+          } else if (currentEvent === 'tool_result' && d.tool === 'create_meeting') {
+            window.dispatchEvent(new CustomEvent('meeting:created'))
           } else if (currentEvent === 'done' && d.sessionId != null) {
             sessionId.value = String(d.sessionId)
             loadSessions()
