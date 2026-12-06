@@ -1,7 +1,10 @@
 <template>
   <router-view v-slot="{ Component }">
     <transition name="view-fade" mode="out-in">
-      <component :is="Component" />
+      <keep-alive v-if="$route.path !== '/login'" include="MainLayout">
+        <component :is="Component" />
+      </keep-alive>
+      <component :is="Component" v-else />
     </transition>
   </router-view>
 </template>

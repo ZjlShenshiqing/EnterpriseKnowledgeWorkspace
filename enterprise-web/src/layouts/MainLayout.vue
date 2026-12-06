@@ -121,7 +121,9 @@
       >
         <div class="main-content-inner">
           <router-view v-slot="{ Component }">
-            <transition name="page-fade" mode="out-in"><component :is="Component" /></transition>
+            <transition name="page-fade" mode="out-in">
+              <keep-alive include="Chat"><component :is="Component" /></keep-alive>
+            </transition>
           </router-view>
         </div>
       </div>
