@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.zjl.common.enums.ErrorCode;
 import com.zjl.common.exception.BizException;
 import com.zjl.knowledge.agent.AgentSessionService;
+import com.zjl.knowledge.agent.CitationTrace;
 import com.zjl.knowledge.agent.entity.KbAgentMessage;
 import com.zjl.knowledge.agent.entity.KbAgentSession;
 import com.zjl.knowledge.agent.mapper.KbAgentMessageMapper;
@@ -73,11 +74,18 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long saveAssistantMessage(Long sessionId, String content, Integer tokenCount) {
+        return saveAssistantMessage(sessionId, content, tokenCount, List.of());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long saveAssistantMessage(Long sessionId, String content, Integer tokenCount, List<CitationTrace.Source> sources) {
         KbAgentMessage msg = new KbAgentMessage();
         msg.setSessionId(sessionId);
         msg.setRole("assistant");
         msg.setContent(content);
         msg.setTokenCount(tokenCount);
+        msg.setSourceCards(toJson(sources));
         msg.setCreatedAt(LocalDateTime.now());
         messageMapper.insert(msg);
         return msg.getId();
@@ -160,15 +168,30 @@ public class AgentSessionServiceImpl implements AgentSessionService {
 
     private ChatMessage toChatMessage(KbAgentMessage m) {
         String content = m.getContent();
-        if ("tool".equals(m.getRole()) && (content == null || content.isBlank())) {
+        if ("tool".equals(m.getRole()) && "rag_qa".equals(m.getToolName())) {
+            content = null;
+        } else if ("tool".equals(m.getRole()) && (content == null || content.isBlank())) {
             content = m.getToolOutput();
         }
         return ChatMessage.builder()
+                .id(m.getId())
+                .citations(citationIds(m))
                 .role(m.getRole())
                 .content(content)
                 .toolName(m.getToolName())
                 .createdAt(m.getCreatedAt())
                 .build();
+    }
+
+    private List<String> citationIds(KbAgentMessage message) {
+        if (!"assistant".equals(message.getRole()) || message.getSourceCards() == null) return List.of();
+        try {
+            List<CitationTrace.Source> sources = new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                    message.getSourceCards(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
+            return sources == null ? List.of() : sources.stream().map(CitationTrace.Source::citationId).toList();
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private String toJson(Object obj) {

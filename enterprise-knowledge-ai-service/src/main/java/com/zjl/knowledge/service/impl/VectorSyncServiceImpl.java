@@ -9,6 +9,7 @@ import com.zjl.knowledge.embedding.EmbeddingService;
 import com.zjl.knowledge.entity.KbDocument;
 import com.zjl.knowledge.entity.KbDocumentChunk;
 import com.zjl.knowledge.metadata.ChunkMetadata;
+import com.zjl.knowledge.parser.ParentChildSearchableText;
 import com.zjl.knowledge.milvus.ChunkVectorStore;
 import com.zjl.knowledge.milvus.MilvusVectorWriter;
 import com.zjl.knowledge.milvus.SearchResult;
@@ -74,14 +75,15 @@ public class VectorSyncServiceImpl implements VectorSyncService {
 
     @Override
     public void syncChunk(KbDocument document, KbDocumentChunk chunk) {
-        float[] vector = toArray(embed(chunk.getChunkText(), document));
+        String searchableText = ParentChildSearchableText.forChunk(chunk);
+        float[] vector = toArray(embed(searchableText, document));
         Map<String, Object> metaMap = buildMetaMap(chunk.getMetadataJson());
         if (document != null && document.getKbId() != null) {
             metaMap.put("kb_id", document.getKbId());
         }
         VectorDocChunk vc = VectorDocChunk.builder()
                 .chunkId(String.valueOf(chunk.getId()))
-                .content(chunk.getChunkText())
+                .content(searchableText)
                 .index(chunk.getChunkIndex())
                 .metadata(metaMap)
                 .embedding(vector)
@@ -116,7 +118,8 @@ public class VectorSyncServiceImpl implements VectorSyncService {
 
     @Override
     public void updateChunk(KbDocument document, KbDocumentChunk chunk) {
-        float[] vector = toArray(embed(chunk.getChunkText(), document));
+        String searchableText = ParentChildSearchableText.forChunk(chunk);
+        float[] vector = toArray(embed(searchableText, document));
         Map<String, Object> metaMap = buildMetaMap(chunk.getMetadataJson());
         if (document != null && document.getKbId() != null) {
             metaMap.put("kb_id", document.getKbId());
@@ -124,7 +127,7 @@ public class VectorSyncServiceImpl implements VectorSyncService {
         String collection = resolveCollection(document);
         VectorDocChunk vectorChunk = VectorDocChunk.builder()
                 .chunkId(String.valueOf(chunk.getId()))
-                .content(chunk.getChunkText())
+                .content(searchableText)
                 .index(chunk.getChunkIndex())
                 .metadata(metaMap)
                 .embedding(vector)
@@ -168,6 +171,21 @@ public class VectorSyncServiceImpl implements VectorSyncService {
                 docId,
                 withSparseVectors(document, vectorChunks)
         );
+    }
+
+    @Override
+    public void indexCandidateChunks(KbDocument document, List<KbDocumentChunk> chunks, String collection,
+                                     RagRetrievalProperties.RetrievalMode mode) {
+        if (document == null || document.getId() == null || collection == null
+                || !collection.matches("kb_candidate_[a-f0-9]{32}") || chunks == null || chunks.isEmpty() || mode == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "候选索引参数无效");
+        }
+        List<VectorDocChunk> vectors = buildVectorChunks(document, chunks);
+        if (mode == RagRetrievalProperties.RetrievalMode.HYBRID_MILVUS) {
+            milvusVectorWriter.indexHybridChunks(collection, String.valueOf(document.getId()), withSparseVectors(document, vectors));
+        } else {
+            chunkVectorStore.indexDocumentChunks(collection, document.getId(), vectors);
+        }
     }
 
     @Override
@@ -216,9 +234,22 @@ public class VectorSyncServiceImpl implements VectorSyncService {
 
     @Override
     public List<SearchResult> hybridSearchSimilar(String query, int topK, KbDocument document) {
+        return hybridSearchInCollection(query, topK, document, milvusProperties.getHybridCollection());
+    }
+
+    @Override
+    public List<SearchResult> searchShadow(String query, int topK, KbDocument document, String collection) {
+        if (retrievalProperties.getMode() == RagRetrievalProperties.RetrievalMode.HYBRID_MILVUS) {
+            return hybridSearchInCollection(query, topK, document, collection);
+        }
+        float[] vector = toArray(embed(query, document));
+        Long kbId = document != null ? document.getKbId() : null;
+        return applyMinScoreFilter(chunkVectorStore.search(collection, vector, topK, buildKbIdFilter(kbId)));
+    }
+
+    private List<SearchResult> hybridSearchInCollection(String query, int topK, KbDocument document, String collection) {
         float[] denseVec = toArray(embed(query, document));
         Map<Long, Float> sparseVec = sparseVectorGenerator.generateQuery(query);
-        String collection = milvusProperties.getHybridCollection();
         RagRetrievalProperties.Ranker ranker = retrievalProperties.getRanker();
         int multiplier = retrievalProperties.getTopNMultiplier();
         Long kbId = document != null ? document.getKbId() : null;
@@ -265,7 +296,7 @@ public class VectorSyncServiceImpl implements VectorSyncService {
     }
 
     private List<VectorDocChunk> buildVectorChunks(KbDocument document, List<KbDocumentChunk> chunks) {
-        List<String> texts = chunks.stream().map(KbDocumentChunk::getChunkText).collect(Collectors.toList());
+        List<String> texts = chunks.stream().map(ParentChildSearchableText::forChunk).collect(Collectors.toList());
         List<List<Float>> vectors = embedBatch(texts, document);
         if (vectors.size() != chunks.size()) {
             throw new BizException(ErrorCode.SYSTEM_ERROR, "向量结果数量与 Chunk 数不一致");
@@ -281,7 +312,7 @@ public class VectorSyncServiceImpl implements VectorSyncService {
             metaMap.put("kb_id", document.getKbId());
             result.add(VectorDocChunk.builder()
                     .chunkId(String.valueOf(c.getId()))
-                    .content(c.getChunkText())
+                    .content(texts.get(i))
                     .index(c.getChunkIndex())
                     .metadata(metaMap)
                     .embedding(toArray(vectors.get(i)))

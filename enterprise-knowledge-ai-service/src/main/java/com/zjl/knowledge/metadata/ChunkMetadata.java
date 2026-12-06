@@ -1,12 +1,16 @@
 package com.zjl.knowledge.metadata;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Data;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +65,22 @@ public class ChunkMetadata {
      * 在原文中的结束字符位置
      */
     private int endOffset;
+
+    /** 保存扩展字段，避免更新敏感级别时丢失分块元数据。 */
+    @JsonIgnore
+    private final Map<String, Object> extensions = new LinkedHashMap<>();
+
+    /** 读取不属于固定字段的元数据。 */
+    @JsonAnySetter
+    public void putExtension(String name, Object value) {
+        extensions.put(name, value);
+    }
+
+    /** 序列化时保留扩展字段。 */
+    @JsonAnyGetter
+    public Map<String, Object> extensionFields() {
+        return extensions;
+    }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

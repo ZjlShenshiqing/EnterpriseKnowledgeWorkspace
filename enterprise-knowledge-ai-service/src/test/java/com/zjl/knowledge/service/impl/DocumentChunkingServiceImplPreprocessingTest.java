@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zjl.framework.starter.distributedid.toolkit.SnowflakeIdUtil;
 import com.zjl.knowledge.chunk.ChunkingStrategy;
 import com.zjl.knowledge.chunk.ChunkingStrategyFactory;
 import com.zjl.knowledge.chunk.TextChunk;
@@ -14,8 +15,15 @@ import com.zjl.knowledge.entity.KbDocumentChunkLog;
 import com.zjl.knowledge.mapper.KbDocumentChunkLogMapper;
 import com.zjl.knowledge.mapper.KbDocumentChunkMapper;
 import com.zjl.knowledge.mapper.KbDocumentMapper;
+import com.zjl.knowledge.mapper.KbChunkStagingMapper;
 import com.zjl.knowledge.milvus.VectorDocChunk;
 import com.zjl.knowledge.metadata.SensitivityKeywordService;
+import com.zjl.knowledge.parser.ParentChildChunkAssembler;
+import com.zjl.knowledge.parser.ParentChildChunkPreparation;
+import com.zjl.knowledge.service.reliable.ReliableTaskService;
+import com.zjl.knowledge.service.reliable.ReliableChunkWorker;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import com.zjl.knowledge.preprocess.DocumentPreprocessingContext;
 import com.zjl.knowledge.preprocess.DocumentPreprocessingResult;
 import com.zjl.knowledge.preprocess.DocumentPreprocessor;
@@ -26,12 +34,13 @@ import com.zjl.knowledge.service.VectorSyncService;
 import com.zjl.knowledge.token.TokenCounterService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayInputStream;
@@ -48,6 +57,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * 文档分块服务预处理接入测试。
@@ -80,9 +90,6 @@ class DocumentChunkingServiceImplPreprocessingTest {
     private TransactionTemplate transactionTemplate;
 
     @Mock
-    private ApplicationEventPublisher applicationEventPublisher;
-
-    @Mock
     private FileStorageService fileStorageService;
 
     @Mock
@@ -94,14 +101,33 @@ class DocumentChunkingServiceImplPreprocessingTest {
     @Mock
     private DocumentPreprocessor documentPreprocessor;
 
+    @Mock
+    private ParentChildChunkPreparation parentChildPreparation;
+
+    @Mock
+    private ReliableTaskService reliableTasks;
+
+    @Mock
+    private ObjectProvider<ReliableChunkWorker> chunkWorker;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    @Mock
+    private KbChunkStagingMapper staging;
+
     private ObjectMapper objectMapper;
 
     private CapturingChunkingStrategy capturingStrategy;
 
     private DocumentChunkingServiceImpl service;
 
+    private MockedStatic<SnowflakeIdUtil> snowflakeIds;
+
     @BeforeEach
     void setUp() {
+        snowflakeIds = mockStatic(SnowflakeIdUtil.class);
+        snowflakeIds.when(SnowflakeIdUtil::nextId).thenReturn(10001L);
         initTableInfo(KbDocument.class);
         initTableInfo(KbDocumentChunk.class);
         objectMapper = new ObjectMapper();
@@ -115,12 +141,76 @@ class DocumentChunkingServiceImplPreprocessingTest {
                 vectorSyncService,
                 tokenCounterService,
                 transactionTemplate,
-                applicationEventPublisher,
                 objectMapper,
                 fileStorageService,
                 sensitivityKeywordService,
-                documentPreprocessorSelector
+                documentPreprocessorSelector,
+                parentChildPreparation,
+                reliableTasks,
+                chunkWorker,
+                eventPublisher,
+                staging
         );
+    }
+
+    @Test
+    void startingChunkPersistsTaskForTheSubmittingUser() {
+        KbDocument document = baseDocument();
+        document.setStatus("PENDING");
+        when(kbDocumentMapper.selectById(1001L)).thenReturn(document);
+        when(kbDocumentMapper.update(eq(null), any(Wrapper.class))).thenReturn(1);
+        service.startChunk(1001L, com.zjl.knowledge.web.UserContext.builder().userId(3001L).build());
+        verify(reliableTasks).enqueue(eq("CHUNK_TASK"), eq(1001L), any(),
+                org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("1001") && payload.contains("3001")), eq(3));
+    }
+
+    @Test
+    void structuredDocumentUsesOriginalChildForStorageAndSearchTextForEmbedding() throws Exception {
+        KbDocument document = baseDocument();
+        document.setMetadata("{\"parentChildJsonUrl\":\"structure\",\"sourceDocumentTitle\":\"Manual\"}");
+        when(kbDocumentMapper.selectById(1001L)).thenReturn(document);
+        when(parentChildPreparation.prepare("structure", "Manual")).thenReturn(List.of(
+                new ParentChildChunkAssembler.PreparedChild(0, 2, "c", "p", "Section", "Body",
+                        "Manual\nSection\nBody", "text")));
+        when(vectorSyncService.shouldEmbed(document)).thenReturn(true);
+        when(vectorSyncService.embedBatch(List.of("Manual\nSection\nBody"), document))
+                .thenReturn(List.of(List.of(0.1f)));
+        when(tokenCounterService.countTokens(any())).thenReturn(1);
+        when(tikaDocumentParser.summarize(any(), eq(200))).thenReturn("summary");
+
+        service.executeChunk(1001L, 3001L);
+
+        verify(fileStorageService, never()).read(any());
+        verify(documentPreprocessorSelector, never()).select(any());
+        ArgumentCaptor<KbDocumentChunk> chunk = ArgumentCaptor.forClass(KbDocumentChunk.class);
+        verify(kbDocumentChunkMapper).insert(chunk.capture());
+        assertThat(chunk.getValue().getChunkText()).isEqualTo("Body");
+        assertThat(chunk.getValue().getMetadataJson()).contains("sourceChildId", "parentNodeId");
+        verify(vectorSyncService).embedBatch(List.of("Manual\nSection\nBody"), document);
+    }
+
+    @Test
+    void preparingReplacementKeepsPublishedChunksUntilVectorSyncSucceeds() throws Exception {
+        KbDocument document = baseDocument();
+        document.setMetadata("{\"parentChildJsonUrl\":\"structure\",\"sourceDocumentTitle\":\"Manual\"}");
+        when(kbDocumentMapper.selectById(1001L)).thenReturn(document);
+        when(parentChildPreparation.prepare("structure", "Manual")).thenReturn(List.of(
+                new ParentChildChunkAssembler.PreparedChild(0, 2, "c", "p", "Section", "Body",
+                        "Manual\nSection\nBody", "text")));
+        when(vectorSyncService.shouldEmbed(document)).thenReturn(true);
+        when(tokenCounterService.countTokens(any())).thenReturn(1);
+        when(tikaDocumentParser.summarize(any(), eq(200))).thenReturn("summary");
+        assertThat(service.prepareChunk(1001L, 3001L, 9001L)).isTrue();
+        verify(kbDocumentChunkMapper, never()).delete(any(Wrapper.class));
+        verify(kbDocumentChunkMapper, never()).insert(any(KbDocumentChunk.class));
+        verify(staging).insertHeader(eq(9001L), eq(1001L), eq("Body"), eq("summary"), eq(1));
+        verify(staging).insertItem(eq(9001L), any(KbDocumentChunk.class));
+        verify(vectorSyncService, never()).deleteDocumentVectors(any());
+    }
+
+    @AfterEach
+    void tearDown() {
+        snowflakeIds.close();
     }
 
     private static void initTableInfo(Class<?> entityClass) {
@@ -150,7 +240,6 @@ class DocumentChunkingServiceImplPreprocessingTest {
         when(vectorSyncService.shouldEmbed(document)).thenReturn(false);
         when(tokenCounterService.countTokens(any())).thenReturn(12);
         when(tikaDocumentParser.summarize(any(), eq(200))).thenReturn("文档：差旅制度 正文： 预处理正文");
-        executeTransactionCallbacks();
 
         service.executeChunk(1001L, 3001L);
 
@@ -193,7 +282,6 @@ class DocumentChunkingServiceImplPreprocessingTest {
                 .thenReturn(List.of(List.of(0.1f, 0.2f)));
         when(tokenCounterService.countTokens(any())).thenReturn(12);
         when(tikaDocumentParser.summarize(any(), eq(200))).thenReturn("summary");
-        executeTransactionCallbacks();
 
         service.executeChunk(1001L, 3001L);
 

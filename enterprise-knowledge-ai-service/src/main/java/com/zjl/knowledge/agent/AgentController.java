@@ -8,7 +8,8 @@ import com.zjl.knowledge.agent.entity.KbAgentSession;
 import com.zjl.knowledge.service.FileStorageService;
 import com.zjl.knowledge.web.UserContext;
 import com.zjl.knowledge.web.UserContextHolder;
-import lombok.RequiredArgsConstructor;
+import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Qualifier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -53,7 +54,6 @@ import java.util.concurrent.ExecutorService;
 @Slf4j
 @RestController
 @RequestMapping("/api/kb/agent")
-@RequiredArgsConstructor
 @ILog
 public class AgentController {
 
@@ -76,6 +76,24 @@ public class AgentController {
      * TTL 线程池，用于异步执行 Agent 对话
      */
     private final ExecutorService agentExecutor;
+
+    /** 回答反馈服务。 */
+    private final AgentFeedbackService feedbackService;
+
+    /** 来源预览服务。 */
+    private final AgentCitationService citationService;
+
+    /** 为对话和分块使用各自的线程池。 */
+    public AgentController(AgentLoop agentLoop, AgentSessionService sessionService,
+                           FileStorageService fileStorageService, @Qualifier("agentExecutor") ExecutorService agentExecutor,
+                           AgentFeedbackService feedbackService, AgentCitationService citationService) {
+        this.agentLoop = agentLoop;
+        this.sessionService = sessionService;
+        this.fileStorageService = fileStorageService;
+        this.agentExecutor = agentExecutor;
+        this.feedbackService = feedbackService;
+        this.citationService = citationService;
+    }
 
     /**
      * 对话接口（SSE 流式响应）
@@ -215,6 +233,21 @@ public class AgentController {
         UserContext user = UserContextHolder.get();
         sessionService.archiveSession(id, user.getUserId());
         return Results.success();
+    }
+
+    /** 提交本人会话中助手回答的反馈。 */
+    @PostMapping("/messages/{messageId}/feedback")
+    public Result<Void> submitFeedback(@PathVariable("messageId") Long messageId,
+                                       @Valid @RequestBody AgentFeedbackRequest request) {
+        feedbackService.submit(messageId, UserContextHolder.get().getUserId(), request.getRating(), request.getComment());
+        return Results.success();
+    }
+
+    /** 预览本人回答中当前仍可访问的来源。 */
+    @GetMapping("/messages/{messageId}/citations/{citationId}")
+    public Result<AgentCitationService.Preview> previewCitation(@PathVariable Long messageId,
+                                                                  @PathVariable String citationId) {
+        return Results.success(citationService.preview(messageId, citationId, UserContextHolder.get()));
     }
 
     /**

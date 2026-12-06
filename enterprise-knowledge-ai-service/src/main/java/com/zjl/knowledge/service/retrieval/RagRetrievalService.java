@@ -17,4 +17,7 @@ public interface RagRetrievalService {
      * @return 检索结果
      */
     RetrievalResult retrieve(String question, int topK, UserContext user, Long kbId);
+
+    /** 从候选集合执行只读检索，并复用同样的权限终检。 */
+    RetrievalResult retrieveShadow(String question, int topK, UserContext user, Long kbId, String collection);
 }

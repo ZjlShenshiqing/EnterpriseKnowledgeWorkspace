@@ -11,5 +11,8 @@ public interface DocumentChunkingService {
 
     void executeChunk(Long documentId, Long operatorUserId);
 
+    /** 在事务中准备分块并保持文档不可检索，返回是否需要向量同步。 */
+    boolean prepareChunk(Long documentId, Long operatorUserId, Long taskId);
+
     void executeChunkAsUser(Long documentId, UserContext user);
 }

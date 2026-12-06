@@ -23,6 +23,7 @@ import com.zjl.knowledge.mapper.KbDocumentChunkMapper;
 import com.zjl.knowledge.mapper.KbDocumentMapper;
 import com.zjl.knowledge.mapper.KbDocumentPermissionMapper;
 import com.zjl.knowledge.milvus.VectorDocChunk;
+import com.zjl.knowledge.parser.ParentChildSearchableText;
 import com.zjl.knowledge.service.DocumentChunkingService;
 import com.zjl.knowledge.service.DocumentDeleteService;
 import com.zjl.knowledge.service.DocumentUploadService;
@@ -110,11 +111,11 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateDocument(Long documentId, KbDocumentUpdateRequest request, UserContext user) {
-        assertWritable(documentId, user);
-        KbDocument doc = getById(documentId);
+        KbDocument doc = baseMapper.selectForUpdate(documentId);
         if (doc == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "文档不存在");
         }
+        assertWritable(documentId, user);
         if (DocumentStatus.RUNNING.name().equals(doc.getStatus())) {
             throw new BizException(ErrorCode.PARAM_INVALID, "文档正在分块中，无法修改");
         }
@@ -157,10 +158,12 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void enableDocument(Long documentId, boolean enabled, UserContext user) {
+        KbDocument doc = baseMapper.selectForUpdate(documentId);
+        if (doc == null) throw new BizException(ErrorCode.NOT_FOUND, "文档不存在");
         getVisible(documentId, user);
         assertWritable(documentId, user);
-        KbDocument doc = getById(documentId);
         if (DocumentStatus.RUNNING.name().equals(doc.getStatus())) {
             throw new BizException(ErrorCode.PARAM_INVALID, "文档正在分块中，无法修改");
         }
@@ -183,7 +186,7 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
                 vectorChunks = chunks.stream()
                         .map(c -> VectorDocChunk.builder()
                                 .chunkId(String.valueOf(c.getId()))
-                                .content(c.getChunkText())
+                                .content(ParentChildSearchableText.forChunk(c))
                                 .index(c.getChunkIndex())
                                 .build())
                         .collect(Collectors.toList());

@@ -52,9 +52,22 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
     private final DocumentVisibilityService documentVisibilityService;
     private final RagRetrievalProperties retrievalProperties;
     private final RagRerankService ragRerankService;
+    private final ParentContextExpansionService parentContextExpansionService;
 
     @Override
     public RetrievalResult retrieve(String question, int topK, UserContext user, Long kbId) {
+        return retrieveInternal(question, topK, user, kbId, null);
+    }
+
+    @Override
+    public RetrievalResult retrieveShadow(String question, int topK, UserContext user, Long kbId, String collection) {
+        if (collection == null || !collection.matches("[A-Za-z_][A-Za-z0-9_]{0,254}")) {
+            throw new IllegalArgumentException("候选集合名称无效");
+        }
+        return retrieveInternal(question, topK, user, kbId, collection);
+    }
+
+    private RetrievalResult retrieveInternal(String question, int topK, UserContext user, Long kbId, String shadowCollection) {
         KbDocument contextDoc = constructKbDocument(kbId);
 
         Set<Long> seenChunkIds = new HashSet<>();
@@ -63,8 +76,9 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
         int multiplier = retrievalProperties.getTopNMultiplier();
 
         for (int round = 0; round < MAX_RECALL_ROUNDS; round++) {
-            List<SearchResult> roundResults = vectorSyncService.searchSimilar(
-                    question, topK * multiplier, contextDoc);
+            List<SearchResult> roundResults = shadowCollection == null
+                    ? vectorSyncService.searchSimilar(question, topK * multiplier, contextDoc)
+                    : vectorSyncService.searchShadow(question, topK * multiplier, contextDoc, shadowCollection);
             if (roundResults.isEmpty()) break;
 
             // 去重：跳过已在之前轮次中见过的 chunk
@@ -88,6 +102,7 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
                 Map<Long, KbDocument> newDocMap = kbDocumentMapper.selectBatchIds(newDocIds).stream()
                         .filter(this::isNotDeleted)
                         .filter(this::isSearchable)
+                        .filter(d -> kbId == null || Objects.equals(d.getKbId(), kbId))
                         .filter(d -> isVisible(d, user))
                         .collect(Collectors.toMap(KbDocument::getId, d -> d, (l, r) -> l, LinkedHashMap::new));
                 docMap.putAll(newDocMap);
@@ -130,6 +145,11 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
                     .collect(Collectors.toList());
 
             docById.put(c.documentId(), doc);
+            Map<String, Object> metadata = new LinkedHashMap<>(parseJson(doc.getMetadata()));
+            List<RetrievalResult.ParentContext> parentContexts = metadata.containsKey("parentChildJsonUrl")
+                    ? parentContextExpansionService.expand(doc.getId(), docCandidates.stream()
+                            .map(RerankedCandidate::chunkId).toList(), user) : List.of();
+            metadata.remove("parentChildJsonUrl");
             documents.add(new RetrievalResult.DocumentResult(
                     doc.getId(),
                     doc.getTitle(),
@@ -138,8 +158,9 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
                     doc.getFileName(),
                     doc.getFileSize(),
                     doc.getCreatedAt(),
-                    parseJson(doc.getMetadata()),
-                    matchedChunks
+                    metadata,
+                    matchedChunks,
+                    parentContexts
             ));
         }
         return new RetrievalResult(documents);
@@ -196,6 +217,7 @@ public class RagRetrievalServiceImpl implements RagRetrievalService {
 
     private RetrievalResult.ChunkResult toChunkResult(RerankedCandidate c) {
         return new RetrievalResult.ChunkResult(
+                c.chunkId(),
                 c.chunkIndex(),
                 c.text(),
                 c.originalScore(),

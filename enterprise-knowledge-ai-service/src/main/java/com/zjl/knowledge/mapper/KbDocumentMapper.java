@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zjl.knowledge.entity.KbDocument;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 知识文档 Mapper
@@ -15,6 +16,11 @@ import org.apache.ibatis.annotations.Param;
  */
 @Mapper
 public interface KbDocumentMapper extends BaseMapper<KbDocument> {
+
+    /** 在事务内锁定未删除文档，用于与分块启动互斥。 */
+    @Select("SELECT * FROM kb_document WHERE id=#{id} AND deleted=0 FOR UPDATE")
+    KbDocument selectForUpdate(@Param("id") Long id);
+
 
     /**
      * 分页查询当前用户可见的文档

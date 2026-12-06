@@ -91,6 +91,7 @@ public class AgentLoop {
         sb.append("\n规则：\n");
         sb.append("0. 当前日期：").append(java.time.LocalDate.now()).append("，请基于此日期计算相对时间\n");
         sb.append("1. 知识库问题优先使用知识库工具；回答时引用具体文档标题\n");
+        sb.append("使用 rag_qa 的结果回答时，在对应内容后标注其 citationId，例如 [E1]；不得编造引用。\n");
         sb.append("2. 用户消息含 [附件信息] 且需要理解文件内容时，先调用 read_chat_attachment\n");
         sb.append("3. 会议预约：创建线下会议前先 check_meeting_conflict；日期 YYYY-MM-DD，时间 HH:mm\n");
         sb.append("4. 线下会议室：A301 (20人)、B102 (10人)、C501 (50人)；线上选 线上-Zoom\n");
@@ -194,11 +195,15 @@ public class AgentLoop {
         // ③ LLM 循环：调用 LLM → 检查工具调用 → 执行工具 → 回填结果
         int turn = 0;
         StringBuilder fullResponse = new StringBuilder();  // 累积最终响应
+        CitationTrace citationTrace = new CitationTrace();
+        boolean ragRetrieved = false;
+        boolean citationValid = true;
         final boolean[] llmError = {false};                 // LLM 调用是否出错
         final boolean[] disconnected = {false};             // 连接是否断开
 
         while (turn < MAX_TURNS && !disconnected[0]) {
             turn++;
+            final boolean validateTurn = ragRetrieved;
             final List<ToolCall> collectedToolCalls = new ArrayList<>();  // 收集本轮的工具调用
             final StringBuilder turnText = new StringBuilder();            // 本轮的文本响应
             final boolean[] hasToolCalls = {false};                        // 是否有工具调用
@@ -214,6 +219,7 @@ public class AgentLoop {
                         return;
                     }
                     turnText.append(delta);
+                    if (validateTurn) return;
                     try {
                         emitter.send("message", Map.of("delta", delta, "type", "text"));
                     } catch (IllegalStateException e) {
@@ -246,7 +252,7 @@ public class AgentLoop {
                 @Override
                 public void onDone(ChatUsage usage) {
                     // LLM 调用完成回调：累积文本响应
-                    fullResponse.append(turnText);
+                    if (!validateTurn) fullResponse.append(turnText);
                 }
 
                 @Override
@@ -261,6 +267,13 @@ public class AgentLoop {
 
             if (llmError[0] || disconnected[0]) {
                 return;
+            }
+
+            if (validateTurn && !hasToolCalls[0]) {
+                citationValid = !citationTrace.sources().isEmpty() && citationTrace.valid(turnText.toString());
+                String answer = citationValid ? turnText.toString() : "检索到的资料不足以支持可靠回答，请调整问题后重试。";
+                fullResponse.append(answer);
+                emitter.send("message", Map.of("delta", answer, "type", "text"));
             }
 
             // 如果没有工具调用，说明 LLM 直接回答了问题，结束循环
@@ -314,6 +327,10 @@ public class AgentLoop {
 
                 // 调用工具执行
                 ToolResult result = toolRegistry.execute(tc.getName(), tc.getArguments(), user);
+                if ("rag_qa".equals(tc.getName())) {
+                    ragRetrieved = true;
+                    if (result.isSuccess()) citationTrace.capture(result.getData());
+                }
 
                 // 发送工具执行结果到客户端
                 Object toolData = result.isSuccess() ? result.getData() : "工具执行失败: " + result.getError();
@@ -351,8 +368,11 @@ public class AgentLoop {
         }
 
         // ④ 保存助手回复消息到数据库
+        Long messageId = null;
         try {
-            sessionService.saveAssistantMessage(session.getId(), fullResponse.toString(), null);
+            messageId = citationTrace.sources().isEmpty()
+                    ? sessionService.saveAssistantMessage(session.getId(), fullResponse.toString(), null)
+                    : sessionService.saveAssistantMessage(session.getId(), fullResponse.toString(), null, citationTrace.sources());
         } catch (Exception e) {
             log.warn("保存助手消息失败", e);
         }
@@ -360,7 +380,16 @@ public class AgentLoop {
         // 发送对话结束标记，完成 SSE 连接
         if (!disconnected[0]) {
             try {
-                emitter.send("done", Map.of("sessionId", String.valueOf(session.getId())));
+                Map<String, Object> done = new LinkedHashMap<>();
+                done.put("sessionId", String.valueOf(session.getId()));
+                if (!citationTrace.sources().isEmpty()) {
+                    done.put("citationValid", citationValid);
+                    done.put("citations", citationTrace.sources());
+                }
+                if (messageId != null) {
+                    done.put("messageId", String.valueOf(messageId));
+                }
+                emitter.send("done", done);
                 emitter.complete();
             } catch (IllegalStateException e) {
                 log.warn("发送结束消息失败，连接已断开: {}", e.getMessage());

@@ -3,6 +3,7 @@ package com.zjl.knowledge.service;
 import com.zjl.knowledge.domain.ChunkingMode;
 import com.zjl.knowledge.web.UserContext;
 import com.zjl.knowledge.dto.KbDocumentUploadRequest;
+import com.zjl.knowledge.parser.ParentChildPackage;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -24,6 +25,9 @@ public interface DocumentUploadService {
      * @return 文档 ID
      */
     Long upload(UserContext user, KbDocumentUploadRequest meta, MultipartFile file);
+
+    /** 将校验后的 PDF 和父子结构一起存储。 */
+    Long uploadParentChild(UserContext user, KbDocumentUploadRequest meta, MultipartFile pdf, ParentChildPackage pack);
 
     /**
      * 校验分块配置 JSON 格式，并按分块模式标准化配置内容

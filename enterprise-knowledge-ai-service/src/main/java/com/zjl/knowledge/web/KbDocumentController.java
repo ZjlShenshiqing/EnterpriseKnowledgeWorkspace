@@ -14,6 +14,7 @@ import com.zjl.knowledge.dto.KbDocumentUpdateRequest;
 import com.zjl.knowledge.dto.KbDocumentUploadRequest;
 import com.zjl.knowledge.entity.KbDocument;
 import com.zjl.knowledge.service.FileStorageService;
+import com.zjl.knowledge.service.ParentChildImportService;
 import com.zjl.knowledge.dto.kb.KbDocumentStatsVO;
 import com.zjl.knowledge.service.KbAdminStatsService;
 import com.zjl.knowledge.service.KbDocumentService;
@@ -59,6 +60,9 @@ public class KbDocumentController {
      * 文件存储服务
      */
     private final FileStorageService fileStorageService;
+
+    /** 结构化文档包导入服务。 */
+    private final ParentChildImportService parentChildImportService;
 
     /**
      * 分页查询文档列表
@@ -113,6 +117,13 @@ public class KbDocumentController {
         Long id = kbDocumentService.upload(user, meta, file);
         log.info("上传完成: docId={}", id);
         return Results.success(id);
+    }
+
+    /** 上传已生成的 PDF 与父子分块结构包。 */
+    @PostMapping(value = "/documents/upload-package", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Long> uploadPackage(@Valid @RequestPart("meta") KbDocumentUploadRequest meta,
+                                      @RequestPart("packageFile") MultipartFile file) {
+        return Results.success(parentChildImportService.importPackage(UserContextHolder.get(), meta, file));
     }
 
     /**

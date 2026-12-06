@@ -18,6 +18,8 @@ public interface AgentSessionService {
 
     Long saveAssistantMessage(Long sessionId, String content, Integer tokenCount);
 
+    Long saveAssistantMessage(Long sessionId, String content, Integer tokenCount, List<CitationTrace.Source> sources);
+
     void saveToolMessage(Long sessionId, String toolName, Map<String, Object> input, Object output);
 
     List<ChatMessage> loadHistory(Long sessionId, int maxMessages);

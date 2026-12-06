@@ -25,6 +25,7 @@ import com.zjl.knowledge.mapper.KbDocumentChunkMapper;
 import com.zjl.knowledge.mapper.KbDocumentMapper;
 import com.zjl.knowledge.mapper.KbDocumentPermissionMapper;
 import com.zjl.knowledge.milvus.VectorDocChunk;
+import com.zjl.knowledge.parser.ParentChildSearchableText;
 import com.zjl.knowledge.service.DocumentVisibilityService;
 import com.zjl.knowledge.service.KbChunkService;
 import com.zjl.knowledge.service.KbMilvusRoutingService;
@@ -79,7 +80,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     @Override
     @Transactional(rollbackFor = Exception.class)
     public KbChunkVO create(Long docId, KbChunkCreateRequest requestParam, UserContext user) {
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
         assertDocumentEnabledForMutation(document);
@@ -147,7 +148,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
             return;
         }
 
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
         assertDocumentEnabledForMutation(document);
@@ -228,7 +229,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void update(Long docId, Long chunkId, KbChunkUpdateRequest requestParam, UserContext user) {
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
 
@@ -262,7 +263,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long docId, Long chunkId, UserContext user) {
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
 
@@ -287,7 +288,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void enableChunk(Long docId, Long chunkId, boolean enabled, UserContext user) {
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
         validateDocumentEnabledForChunkEnable(document, enabled);
@@ -318,6 +319,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void batchToggleEnabled(Long docId, KbChunkBatchRequest requestParam, boolean enabled, UserContext user) {
         if (requestParam == null || requestParam.getChunkIds() == null || requestParam.getChunkIds().isEmpty()) {
             throw new BizException(ErrorCode.PARAM_INVALID, "请指定需要操作的 Chunk，全量启用/禁用请使用文档启用接口");
@@ -327,7 +329,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
             throw new BizException(ErrorCode.PARAM_INVALID, "单次批量操作 Chunk 数量不能超过 500");
         }
 
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
         assertDocNotBusy(document);
         validateDocumentEnabledForChunkEnable(document, enabled);
@@ -367,7 +369,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
             List<VectorDocChunk> vectorChunks = needUpdateChunks.stream()
                     .map(c -> VectorDocChunk.builder()
                             .chunkId(String.valueOf(c.getId()))
-                            .content(c.getChunkText())
+                            .content(ParentChildSearchableText.forChunk(c))
                             .index(c.getChunkIndex())
                             .build())
                     .collect(Collectors.toList());
@@ -440,6 +442,7 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
         if (docId == null) {
             return;
         }
+        assertDocNotBusy(lockDocOrThrow(docId));
         baseMapper.delete(new LambdaQueryWrapper<KbDocumentChunk>().eq(KbDocumentChunk::getDocumentId, docId));
     }
 
@@ -477,8 +480,9 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateChunkSensitivity(Long docId, ChunkSensitivityUpdateRequest request, UserContext user) {
-        KbDocument document = loadDocOrThrow(docId);
+        KbDocument document = lockDocOrThrow(docId);
         assertWritable(document, user);
+        assertDocNotBusy(document);
 
         if (request.getUpdates() == null || request.getUpdates().isEmpty()) {
             return;
@@ -513,6 +517,12 @@ public class KbChunkServiceImpl extends ServiceImpl<KbDocumentChunkMapper, KbDoc
         if (doc == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "文档不存在");
         }
+        return doc;
+    }
+
+    private KbDocument lockDocOrThrow(Long docId) {
+        KbDocument doc = documentMapper.selectForUpdate(docId);
+        if (doc == null) throw new BizException(ErrorCode.NOT_FOUND, "文档不存在");
         return doc;
     }
 

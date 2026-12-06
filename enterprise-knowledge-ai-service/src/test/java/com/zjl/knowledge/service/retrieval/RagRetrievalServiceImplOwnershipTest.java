@@ -56,6 +56,9 @@ class RagRetrievalServiceImplOwnershipTest {
     @Mock
     private RagRerankService ragRerankService;
 
+    @Mock
+    private ParentContextExpansionService parentContextExpansionService;
+
     private RagRetrievalServiceImpl service;
     private UserContext user;
 
@@ -68,7 +71,8 @@ class RagRetrievalServiceImplOwnershipTest {
                 kbDocumentPermissionMapper,
                 documentVisibilityService,
                 new RagRetrievalProperties(),
-                ragRerankService
+                ragRerankService,
+                parentContextExpansionService
         );
         user = UserContext.builder().userId(10L).build();
     }
@@ -86,6 +90,19 @@ class RagRetrievalServiceImplOwnershipTest {
 
         assertThat(result.documents()).isEmpty();
         verify(ragRerankService, never()).rerank(any());
+    }
+
+    @Test
+    void shadowRetrievalStillRejectsMismatchedDocumentOwnership() {
+        KbDocument document = searchableDocument(1001L);
+        KbDocumentChunk mismatchedChunk = chunk(2001L, 9001L, "unauthorized content", 0);
+        stubVisibleDocuments(List.of(document));
+        when(vectorSyncService.searchShadow(eq("question"), org.mockito.ArgumentMatchers.anyInt(), any(KbDocument.class), eq("candidate_v2")))
+                .thenReturn(List.of(searchResult(2001L, 1001L)));
+        when(kbDocumentChunkMapper.selectBatchIds(anyCollection())).thenReturn(List.of(mismatchedChunk));
+        assertThat(service.retrieveShadow("question", 5, user, null, "candidate_v2").documents()).isEmpty();
+        verify(ragRerankService, never()).rerank(any());
+        verify(vectorSyncService, never()).searchSimilar(any(), org.mockito.ArgumentMatchers.anyInt(), any());
     }
 
     @Test
@@ -113,6 +130,7 @@ class RagRetrievalServiceImplOwnershipTest {
         assertThat(result.documents().get(0).matchedChunks())
                 .extracting(RetrievalResult.ChunkResult::text)
                 .containsExactly("authorized content");
+        assertThat(result.documents().get(0).matchedChunks().get(0).chunkId()).isEqualTo(2001L);
     }
 
     @Test
@@ -127,6 +145,27 @@ class RagRetrievalServiceImplOwnershipTest {
 
         assertThat(result.documents()).isEmpty();
         verify(ragRerankService, never()).rerank(any());
+    }
+
+    @Test
+    void expandsOnlyFinalHitIdsForStructuredDocument() {
+        KbDocument document = searchableDocument(1001L);
+        document.setMetadata("{\"parentChildJsonUrl\":\"structure\"}");
+        KbDocumentChunk valid = chunk(2001L, 1001L, "hit", 0);
+        stubVisibleDocuments(List.of(document));
+        when(vectorSyncService.searchSimilar(eq("question"), org.mockito.ArgumentMatchers.anyInt(), any(KbDocument.class)))
+                .thenReturn(List.of(searchResult(2001L, 1001L)));
+        when(kbDocumentChunkMapper.selectBatchIds(anyCollection())).thenReturn(List.of(valid));
+        when(ragRerankService.rerank(any())).thenAnswer(invocation ->
+                invocation.<RerankRequest>getArgument(0).candidates());
+        var context = new RetrievalResult.ParentContext("p", List.of(0, 1), "hit\nsibling");
+        when(parentContextExpansionService.expand(1001L, List.of(2001L), user)).thenReturn(List.of(context));
+
+        RetrievalResult result = service.retrieve("question", 5, user, null);
+
+        assertThat(result.documents().get(0).parentContexts()).containsExactly(context);
+        assertThat(result.documents().get(0).metadata()).doesNotContainKey("parentChildJsonUrl");
+        verify(parentContextExpansionService).expand(1001L, List.of(2001L), user);
     }
 
     @Test

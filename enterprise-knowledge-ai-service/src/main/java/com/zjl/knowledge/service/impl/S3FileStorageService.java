@@ -21,6 +21,7 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.time.Duration;
 import java.util.Objects;
 
 /**
@@ -87,6 +88,8 @@ public class S3FileStorageService implements FileStorageService {
         DeleteObjectRequest request = DeleteObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
+                .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(60))
+                        .apiCallAttemptTimeout(Duration.ofSeconds(30)))
                 .build();
         s3Client.deleteObject(request);
         log.info("S3 删除成功: key={}", key);

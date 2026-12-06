@@ -56,6 +56,8 @@ CREATE TABLE kb_document (
     file_size BIGINT NULL COMMENT '文件大小（字节）',
     summary VARCHAR(1024) NULL COMMENT '摘要（分块后取前200字）',
     content_text LONGTEXT NULL COMMENT 'Tika解析后的完整正文',
+    metadata LONGTEXT NULL COMMENT '文档扩展元数据',
+    filter_tags LONGTEXT NULL COMMENT '检索过滤标签',
     tags VARCHAR(512) NULL COMMENT '标签（逗号分隔）',
     permission_type VARCHAR(64) NOT NULL COMMENT '权限类型 ALL/DEPARTMENT/PROJECT/USER/ADMIN',
     status VARCHAR(64) NOT NULL COMMENT '文档状态 PENDING/RUNNING/SUCCESS/FAILED等',
@@ -155,10 +157,159 @@ CREATE TABLE kb_agent_message (
     tool_name VARCHAR(128) NULL COMMENT '工具名（role=tool时）',
     tool_input LONGTEXT NULL COMMENT '工具入参JSON（role=tool时）',
     tool_output LONGTEXT NULL COMMENT '工具返回结果JSON（role=tool时）',
+    source_cards LONGTEXT NULL COMMENT '可信引用来源标识',
     token_count INT NULL COMMENT 'Token用量',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     KEY idx_agent_message_session (session_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent对话消息表';
+
+-- -------------------- 检索评估数据集与运行结果 --------------------
+CREATE TABLE IF NOT EXISTS kb_eval_dataset (
+    id BIGINT NOT NULL PRIMARY KEY,
+    version VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    samples_json LONGTEXT NOT NULL,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_eval_dataset_version (version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kb_eval_run (
+    id BIGINT NOT NULL PRIMARY KEY,
+    dataset_id BIGINT NOT NULL,
+    kb_id BIGINT NOT NULL,
+    top_k INT NOT NULL,
+    metrics_json LONGTEXT NOT NULL,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_eval_run_dataset (dataset_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kb_eval_candidate (
+    id BIGINT NOT NULL PRIMARY KEY,
+    sample_json LONGTEXT NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    review_reason VARCHAR(1000) NULL,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by BIGINT NULL,
+    reviewed_at TIMESTAMP NULL,
+    KEY idx_eval_candidate_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kb_eval_candidate_audit (
+    id BIGINT NOT NULL PRIMARY KEY,
+    candidate_id BIGINT NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    reason VARCHAR(1000) NULL,
+    operator_id BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_eval_candidate_audit (candidate_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kb_candidate_generation (
+    id BIGINT NOT NULL PRIMARY KEY,
+    kb_id BIGINT NOT NULL,
+    collection_name VARCHAR(128) NOT NULL,
+    retrieval_mode VARCHAR(32) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    document_count INT NOT NULL,
+    indexed_count INT NOT NULL DEFAULT 0,
+    skipped_count INT NOT NULL DEFAULT 0,
+    failed_ids_json LONGTEXT NULL,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_candidate_generation_collection (collection_name),
+    KEY idx_candidate_generation_user (created_by, created_at),
+    KEY idx_candidate_generation_kb (kb_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kb_shadow_comparison (
+    id BIGINT NOT NULL PRIMARY KEY,
+    kb_id BIGINT NOT NULL,
+    candidate_collection VARCHAR(255) NOT NULL,
+    query_hash VARCHAR(64) NOT NULL,
+    result_json LONGTEXT NOT NULL,
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_shadow_kb_time (kb_id, created_at),
+    KEY idx_shadow_user_time (created_by, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------- kb_agent_feedback Agent回答反馈表 --------------------
+DROP TABLE IF EXISTS kb_agent_feedback;
+CREATE TABLE kb_agent_feedback (
+    id BIGINT NOT NULL PRIMARY KEY COMMENT '主键',
+    message_id BIGINT NOT NULL COMMENT '助手消息 ID',
+    session_id BIGINT NOT NULL COMMENT '会话 ID',
+    user_id BIGINT NOT NULL COMMENT '提交用户 ID',
+    rating VARCHAR(32) NOT NULL COMMENT '评价 good/bad',
+    comment VARCHAR(1000) NULL COMMENT '反馈评论',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    UNIQUE KEY uk_agent_feedback_message_user (message_id, user_id),
+    KEY idx_agent_feedback_session_user (session_id, user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent 回答反馈';
+
+-- -------------------- kb_reliable_task 可靠任务表 --------------------
+DROP TABLE IF EXISTS kb_reliable_task;
+CREATE TABLE kb_reliable_task (
+    id BIGINT NOT NULL PRIMARY KEY COMMENT '任务 ID',
+    task_type VARCHAR(32) NOT NULL COMMENT '任务类型',
+    biz_id BIGINT NULL COMMENT '业务 ID',
+    idempotency_key VARCHAR(128) NOT NULL COMMENT '幂等键',
+    status VARCHAR(20) NOT NULL COMMENT '任务状态',
+    stage VARCHAR(64) NULL COMMENT '处理阶段',
+    payload_json LONGTEXT NULL COMMENT '任务载荷',
+    retry_count INT NOT NULL DEFAULT 0 COMMENT '已重试次数',
+    max_retry_count INT NOT NULL DEFAULT 3 COMMENT '最大重试次数',
+    locked_at DATETIME NULL COMMENT '领取时间',
+    locked_by VARCHAR(128) NULL COMMENT '执行节点',
+    lock_token VARCHAR(64) NULL COMMENT '租约令牌',
+    heartbeat_at DATETIME NULL COMMENT '心跳时间',
+    next_retry_at DATETIME NULL COMMENT '下次执行时间',
+    error_code VARCHAR(64) NULL COMMENT '错误码',
+    error_message TEXT NULL COMMENT '错误信息',
+    trace_id VARCHAR(64) NULL COMMENT '链路 ID',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uk_reliable_task_type_key (task_type, idempotency_key),
+    KEY idx_reliable_task_due (task_type, status, next_retry_at),
+    KEY idx_reliable_task_biz (biz_id),
+    KEY idx_reliable_task_heartbeat (status, heartbeat_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='可靠任务表';
+
+DROP TABLE IF EXISTS kb_chunk_staging;
+CREATE TABLE kb_chunk_staging (
+    task_id BIGINT NOT NULL PRIMARY KEY COMMENT '分块任务 ID',
+    document_id BIGINT NOT NULL COMMENT '文档 ID',
+    content_text LONGTEXT NULL COMMENT '本次生成的完整正文',
+    summary LONGTEXT NULL COMMENT '本次生成的摘要',
+    chunk_count INT NOT NULL COMMENT '分块数量',
+    KEY idx_chunk_staging_document (document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='未发布分块文档';
+
+DROP TABLE IF EXISTS kb_chunk_staging_item;
+CREATE TABLE kb_chunk_staging_item (
+    task_id BIGINT NOT NULL COMMENT '分块任务 ID',
+    id BIGINT NOT NULL COMMENT '分块 ID',
+    document_id BIGINT NOT NULL COMMENT '文档 ID',
+    chunk_index INT NOT NULL COMMENT '分块序号',
+    chunk_text LONGTEXT NULL COMMENT '分块原文',
+    content_hash VARCHAR(64) NULL COMMENT '正文哈希',
+    char_count INT NULL COMMENT '字符数',
+    token_count INT NULL COMMENT 'Token 数',
+    vector_id VARCHAR(256) NULL COMMENT '向量 ID',
+    enabled INT DEFAULT 1 COMMENT '是否启用',
+    metadata_json LONGTEXT NULL COMMENT '元数据',
+    created_by BIGINT NULL COMMENT '创建人',
+    updated_by BIGINT NULL COMMENT '更新人',
+    created_at TIMESTAMP NULL COMMENT '创建时间',
+    updated_at TIMESTAMP NULL COMMENT '更新时间',
+    PRIMARY KEY (task_id, id),
+    UNIQUE KEY uk_chunk_staging_order (task_id, chunk_index),
+    KEY idx_chunk_staging_item_document (document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='未发布分块';
 
 -- -------------------- kb_intent_node 意图节点表 --------------------
 DROP TABLE IF EXISTS kb_intent_node;

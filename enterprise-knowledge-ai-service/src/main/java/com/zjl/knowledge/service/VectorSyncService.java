@@ -30,6 +30,10 @@ public interface VectorSyncService {
 
     void rebuildHybridChunks(KbDocument document, List<KbDocumentChunk> chunks);
 
+    /** 将文档写入独立候选集合，不更改生产集合。 */
+    void indexCandidateChunks(KbDocument document, List<KbDocumentChunk> chunks, String collection,
+                              com.zjl.knowledge.config.RagRetrievalProperties.RetrievalMode mode);
+
     void deleteDocumentVectors(KbDocument document);
 
     void deleteChunkVector(KbDocument document, String chunkId);
@@ -37,6 +41,9 @@ public interface VectorSyncService {
     void deleteChunkVectors(KbDocument document, List<String> chunkIds);
 
     List<com.zjl.knowledge.milvus.SearchResult> searchSimilar(String query, int topK, KbDocument document);
+
+    /** 仅用于指定集合的只读影子检索。 */
+    List<com.zjl.knowledge.milvus.SearchResult> searchShadow(String query, int topK, KbDocument document, String collection);
 
     /**
      * Hybrid 检索：同时生成 dense 和 sparse 向量，执行双路检索 + RRF 融合

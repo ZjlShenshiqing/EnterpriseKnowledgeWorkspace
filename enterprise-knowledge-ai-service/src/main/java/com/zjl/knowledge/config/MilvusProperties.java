@@ -39,4 +39,7 @@ public class MilvusProperties {
      * 启动时初始化集合失败是否直接中止应用（强制依赖 Milvus 时建议为 true）
      */
     private boolean failOnInit = true;
+
+    /** RPC 最大执行时间，防止外部服务无响应时长期占用任务租约。 */
+    private long rpcDeadlineMs = 300000;
 }

@@ -1,11 +1,15 @@
 package com.zjl.knowledge.milvus;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.ToNumberPolicy;
+import com.google.gson.reflect.TypeToken;
 import com.zjl.common.enums.ErrorCode;
 import com.zjl.common.exception.BizException;
 import com.zjl.knowledge.config.MilvusProperties;
+import com.zjl.knowledge.config.MilvusRpcDeadline;
 import io.milvus.v2.client.MilvusClientV2;
 import io.milvus.v2.service.vector.request.DeleteReq;
 import io.milvus.v2.service.vector.request.InsertReq;
@@ -47,6 +51,7 @@ public class MilvusVectorWriter {
      * Gson 实例，用于构建 metadata 和 embedding 的 JSON 结构
      */
     private static final Gson GSON = new Gson();
+    private static final Gson METADATA_GSON = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE).create();
 
     /**
      * Milvus VarChar 字段最大长度，超出的 content 会被截断
@@ -124,7 +129,7 @@ public class MilvusVectorWriter {
                     .collectionName(col)
                     .data(rows)
                     .build();
-            InsertResp resp = milvusClient.insert(req);
+            InsertResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.insert(req));
             log.info("Milvus chunk 写入成功, collection={}, insertCnt={}", col, resp.getInsertCnt());
         } catch (BizException ex) {
             throw ex;
@@ -174,7 +179,7 @@ public class MilvusVectorWriter {
                     .collectionName(col)
                     .data(List.of(row))
                     .build();
-            UpsertResp resp = milvusClient.upsert(upsertReq);
+            UpsertResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.upsert(upsertReq));
             log.info("Milvus 更新 chunk 成功, collection={}, docId={}, chunkId={}, upsertCnt={}",
                     col, docId, chunkPk, resp.getUpsertCnt());
         } catch (BizException ex) {
@@ -203,7 +208,7 @@ public class MilvusVectorWriter {
                     .collectionName(resolveCollection(collectionName))
                     .filter(filter)
                     .build();
-            DeleteResp resp = milvusClient.delete(req);
+            DeleteResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.delete(req));
             log.info("Milvus 按文档删除向量, collection={}, docId={}, deleteCnt={}",
                     resolveCollection(collectionName), docId, resp.getDeleteCnt());
         } catch (Exception ex) {
@@ -228,7 +233,7 @@ public class MilvusVectorWriter {
                     .collectionName(resolveCollection(collectionName))
                     .filter(filter)
                     .build();
-            DeleteResp resp = milvusClient.delete(req);
+            DeleteResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.delete(req));
             log.info("Milvus 按 chunk 删除向量, collection={}, chunkId={}, deleteCnt={}",
                     resolveCollection(collectionName), chunkId, resp.getDeleteCnt());
         } catch (Exception ex) {
@@ -260,7 +265,7 @@ public class MilvusVectorWriter {
                     .collectionName(resolveCollection(collectionName))
                     .filter(filter)
                     .build();
-            DeleteResp resp = milvusClient.delete(req);
+            DeleteResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.delete(req));
             log.info("Milvus 批量删除 chunk 向量, collection={}, count={}, deleteCnt={}",
                     resolveCollection(collectionName), chunkIds.size(), resp.getDeleteCnt());
         } catch (Exception ex) {
@@ -280,6 +285,10 @@ public class MilvusVectorWriter {
      * @return 搜索结果列表
      */
     public List<SearchResult> search(String collectionName, float[] vector, int topK, String filter) {
+        return searchDense(collectionName, vector, topK, filter, "embedding");
+    }
+
+    private List<SearchResult> searchDense(String collectionName, float[] vector, int topK, String filter, String field) {
         try {
             List<Float> queryVector = new ArrayList<>(vector.length);
             for (float v : vector) {
@@ -288,12 +297,13 @@ public class MilvusVectorWriter {
             String col = resolveCollection(collectionName);
             SearchReq req = SearchReq.builder()
                     .collectionName(col)
+                    .annsField(field)
                     .data(Collections.singletonList(new io.milvus.v2.service.vector.request.data.FloatVec(queryVector)))
                     .topK(topK)
                     .outputFields(List.of("id", "metadata"))
                     .filter(filter != null ? filter : "")
                     .build();
-            SearchResp resp = milvusClient.search(req);
+            SearchResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.search(req));
 
             List<SearchResult> results = new ArrayList<>();
             if (resp.getSearchResults() != null && !resp.getSearchResults().isEmpty()) {
@@ -339,7 +349,7 @@ public class MilvusVectorWriter {
             int annTopK = topK * topNMultiplier;
             String col = resolveCollection(collectionName);
 
-            List<SearchResult> denseResults = search(col, denseVector, annTopK, filter);
+            List<SearchResult> denseResults = searchDense(col, denseVector, annTopK, filter, "dense_vector");
             List<SearchResult> sparseResults = sparseSearch(col, sparseVector, annTopK, filter);
 
             Map<String, Map<Integer, Float>> rrfScores = new java.util.LinkedHashMap<>();
@@ -396,12 +406,13 @@ public class MilvusVectorWriter {
             SortedMap<Long, Float> sorted = new java.util.TreeMap<>(sparseVector);
             SearchReq req = SearchReq.builder()
                     .collectionName(col)
+                    .annsField("sparse_vector")
                     .data(Collections.singletonList(new SparseFloatVec(sorted)))
                     .topK(topK)
                     .outputFields(List.of("id", "metadata"))
                     .filter(filter != null ? filter : "")
                     .build();
-            SearchResp resp = milvusClient.search(req);
+            SearchResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.search(req));
 
             List<SearchResult> results = new ArrayList<>();
             if (resp.getSearchResults() != null && !resp.getSearchResults().isEmpty()) {
@@ -430,6 +441,9 @@ public class MilvusVectorWriter {
         Object meta = entity.get("metadata");
         if (meta instanceof Map) {
             return (Map<String, Object>) meta;
+        }
+        if (meta instanceof JsonObject json) {
+            return METADATA_GSON.fromJson(json, new TypeToken<Map<String, Object>>() {}.getType());
         }
         return null;
     }
@@ -543,7 +557,7 @@ public class MilvusVectorWriter {
                     .collectionName(col)
                     .data(rows)
                     .build();
-            InsertResp resp = milvusClient.insert(req);
+            InsertResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.insert(req));
             log.info("Milvus hybrid chunk 写入成功, collection={}, insertCnt={}", col, resp.getInsertCnt());
         } catch (BizException ex) {
             throw ex;
@@ -591,7 +605,7 @@ public class MilvusVectorWriter {
                     .collectionName(col)
                     .data(List.of(row))
                     .build();
-            UpsertResp resp = milvusClient.upsert(upsertReq);
+            UpsertResp resp = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.upsert(upsertReq));
             log.info("Milvus hybrid 更新 chunk 成功, collection={}, docId={}, chunkId={}, upsertCnt={}",
                     col, docId, chunkPk, resp.getUpsertCnt());
         } catch (BizException ex) {

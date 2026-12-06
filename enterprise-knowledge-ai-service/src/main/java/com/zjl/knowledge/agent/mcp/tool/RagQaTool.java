@@ -64,6 +64,9 @@ public class RagQaTool implements McpTool {
             List<Map<String, Object>> matchedChunks = new ArrayList<>();
             for (RetrievalResult.ChunkResult chunk : doc.matchedChunks()) {
                 Map<String, Object> chunkInfo = new LinkedHashMap<>();
+                if (chunk.chunkId() != null) {
+                    chunkInfo.put("chunkId", String.valueOf(chunk.chunkId()));
+                }
                 chunkInfo.put("chunkIndex", chunk.chunkIndex());
                 chunkInfo.put("text", chunk.text());
                 chunkInfo.put("score", chunk.score());
@@ -83,6 +86,9 @@ public class RagQaTool implements McpTool {
             docInfo.put("createdAt", doc.createdAt());
             docInfo.put("metadata", doc.metadata());
             docInfo.put("matchedChunks", matchedChunks);
+            if (!doc.parentContexts().isEmpty()) {
+                docInfo.put("parentContexts", doc.parentContexts());
+            }
             documents.add(docInfo);
         }
 

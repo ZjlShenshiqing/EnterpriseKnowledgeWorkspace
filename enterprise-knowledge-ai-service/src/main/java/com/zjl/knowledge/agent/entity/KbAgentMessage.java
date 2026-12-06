@@ -76,6 +76,9 @@ public class KbAgentMessage {
      */
     private String toolOutput;
 
+    /** 本轮可信来源标识快照。 */
+    private String sourceCards;
+
     /**
      * Token 数量
      *

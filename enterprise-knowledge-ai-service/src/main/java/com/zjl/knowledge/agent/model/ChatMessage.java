@@ -17,6 +17,12 @@ import java.util.List;
 @AllArgsConstructor
 public class ChatMessage {
 
+    /** 已保存的消息 ID。 */
+    private Long id;
+
+    /** 可通过预览接口重新授权的引用编号。 */
+    private List<String> citations;
+
     /** 消息角色：system / user / assistant / tool */
     private String role;
 

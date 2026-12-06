@@ -1,6 +1,7 @@
 package com.zjl.knowledge.agent.config;
 
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import com.zjl.knowledge.config.ContextPropagatingTaskDecorator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -43,6 +44,8 @@ public class AgentThreadPoolConfig {
 
     private final AgentProperties agentProperties;
 
+    private final ContextPropagatingTaskDecorator contextDecorator;
+
     /**
      * 创建 TTL 线程池
      *
@@ -78,7 +81,12 @@ public class AgentThreadPoolConfig {
                 new LinkedBlockingQueue<>(config.getQueueCapacity()),
                 new AgentThreadFactory(config.getThreadNamePrefix()),
                 createRejectedExecutionHandler()
-        );
+        ) {
+            @Override
+            public void execute(Runnable command) {
+                super.execute(contextDecorator.decorate(command));
+            }
+        };
 
         // 用 TTL 包装，确保 UserContext 等 ThreadLocal 正确传递
         return TtlExecutors.getTtlExecutorService(executor);

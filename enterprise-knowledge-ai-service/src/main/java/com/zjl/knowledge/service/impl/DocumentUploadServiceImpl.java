@@ -21,6 +21,7 @@ import com.zjl.knowledge.service.FileStorageService;
 import com.zjl.knowledge.service.KbCategoryService;
 import com.zjl.knowledge.service.TikaDocumentParser;
 import com.zjl.knowledge.web.UserContext;
+import com.zjl.knowledge.parser.ParentChildPackage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -84,6 +85,20 @@ public class DocumentUploadServiceImpl implements DocumentUploadService {
      */
     @Override
     public Long upload(UserContext user, KbDocumentUploadRequest meta, MultipartFile file) {
+        return uploadInternal(user, meta, file, null);
+    }
+
+    @Override
+    public Long uploadParentChild(UserContext user, KbDocumentUploadRequest meta, MultipartFile pdf,
+                                  ParentChildPackage pack) {
+        if (ProcessMode.normalize(meta.getProcessMode()) != ProcessMode.CHUNK) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "结构化文档仅支持 CHUNK 模式");
+        }
+        return uploadInternal(user, meta, pdf, pack);
+    }
+
+    private Long uploadInternal(UserContext user, KbDocumentUploadRequest meta, MultipartFile file,
+                                ParentChildPackage pack) {
         if (file == null || file.isEmpty()) {
             throw new BizException(ErrorCode.PARAM_INVALID, "文件不能为空");
         }
@@ -158,6 +173,19 @@ public class DocumentUploadServiceImpl implements DocumentUploadService {
             throw new BizException(ErrorCode.SYSTEM_ERROR, "文件存储失败: " + ex.getMessage());
         }
 
+        final String structurePath;
+        try {
+            structurePath = pack == null ? null : fileStorageService.store(null,
+                    java.util.UUID.randomUUID() + "_parent_child.json", new ByteArrayInputStream(pack.parentChildJsonBytes()));
+        } catch (Exception ex) {
+            try {
+                fileStorageService.delete(storedPath);
+            } catch (Exception cleanupEx) {
+                log.error("清理文档文件失败: path={}", storedPath, cleanupEx);
+            }
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "结构文件存储失败");
+        }
+
         // 文件存储成功后，使用 TransactionTemplate 在事务中插入数据库记录（避免 Spring 自调用事务失效）
         Long docId;
         try {
@@ -187,6 +215,14 @@ public class DocumentUploadServiceImpl implements DocumentUploadService {
                 doc.setScheduleCron(StringUtils.hasText(meta.getScheduleCron()) ? meta.getScheduleCron().trim() : null);
                 doc.setFilterTags(StringUtils.hasText(meta.getFilterTags()) ? meta.getFilterTags().trim() : null);
                 doc.setFileUrl(storedPath);
+                if (pack != null) {
+                    try {
+                        doc.setMetadata(objectMapper.writeValueAsString(java.util.Map.of(
+                                "parentChildJsonUrl", structurePath, "sourceDocumentTitle", pack.sourceDocumentTitle())));
+                    } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+                        throw new BizException(ErrorCode.SYSTEM_ERROR, "结构文档元数据序列化失败");
+                    }
+                }
                 doc.setCreatedAt(LocalDateTime.now());
                 doc.setUpdatedAt(LocalDateTime.now());
 
@@ -203,6 +239,13 @@ public class DocumentUploadServiceImpl implements DocumentUploadService {
                 fileStorageService.delete(storedPath);
             } catch (Exception cleanupEx) {
                 log.error("清理预存储文件失败: path={}, error={}", storedPath, cleanupEx.getMessage());
+            }
+            if (structurePath != null) {
+                try {
+                    fileStorageService.delete(structurePath);
+                } catch (Exception cleanupEx) {
+                    log.error("清理结构文件失败: path={}", structurePath, cleanupEx);
+                }
             }
             throw ex;
         }

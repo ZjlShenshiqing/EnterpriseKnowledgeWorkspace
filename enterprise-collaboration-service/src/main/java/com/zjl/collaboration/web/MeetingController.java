@@ -42,7 +42,7 @@ public class MeetingController {
     @GetMapping("/my")
     public Result<List<SysMeeting>> listMy(
             @RequestHeader("X-User-Id") Long userId,
-            @RequestParam(defaultValue = "") String userName) {
+            @RequestParam(value = "userName", defaultValue = "") String userName) {
         return Results.success(meetingService.listMine(userId, userName));
     }
 
@@ -53,14 +53,14 @@ public class MeetingController {
     }
 
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @Valid @RequestBody MeetingReq req) {
+    public Result<Void> update(@PathVariable("id") Long id, @Valid @RequestBody MeetingReq req) {
         meetingService.update(id, req.getTitle(), req.getRoom(), req.getDate(), req.getStartTime(),
                 req.getEndTime(), req.getAttendees(), req.getDescription());
         return Results.success();
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
+    public Result<Void> delete(@PathVariable("id") Long id) {
         meetingService.delete(id);
         return Results.success();
     }

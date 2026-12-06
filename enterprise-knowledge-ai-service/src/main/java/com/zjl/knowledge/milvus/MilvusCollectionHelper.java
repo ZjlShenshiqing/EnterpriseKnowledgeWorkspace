@@ -3,6 +3,7 @@ package com.zjl.knowledge.milvus;
 import com.zjl.common.enums.ErrorCode;
 import com.zjl.common.exception.BizException;
 import com.zjl.knowledge.config.MilvusProperties;
+import com.zjl.knowledge.config.MilvusRpcDeadline;
 import io.milvus.v2.client.MilvusClientV2;
 import io.milvus.v2.common.DataType;
 import io.milvus.v2.common.IndexParam;
@@ -63,8 +64,8 @@ public class MilvusCollectionHelper {
             throw new IllegalArgumentException("collectionName must not be blank");
         }
         try {
-            Boolean exists = milvusClient.hasCollection(
-                    HasCollectionReq.builder().collectionName(collectionName).build());
+            Boolean exists = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.hasCollection(
+                    HasCollectionReq.builder().collectionName(collectionName).build()));
             if (!Boolean.TRUE.equals(exists)) {
                 CreateCollectionReq.CollectionSchema schema =
                         CreateCollectionReq.CollectionSchema.builder().build();
@@ -98,13 +99,13 @@ public class MilvusCollectionHelper {
                                 .metricType(IndexParam.MetricType.COSINE)
                                 .build()))
                         .build();
-                milvusClient.createCollection(req);
+                MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> { milvusClient.createCollection(req); return null; });
                 log.info("Milvus collection created: {}", collectionName);
             }
-            milvusClient.loadCollection(LoadCollectionReq.builder()
+            MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> { milvusClient.loadCollection(LoadCollectionReq.builder()
                     .collectionName(collectionName)
                     .async(false)
-                    .build());
+                    .build()); return null; });
             log.info("Milvus collection loaded: {}", collectionName);
         } catch (BizException ex) {
             throw ex;
@@ -128,8 +129,8 @@ public class MilvusCollectionHelper {
             throw new IllegalArgumentException("collectionName must not be blank");
         }
         try {
-            Boolean exists = milvusClient.hasCollection(
-                    HasCollectionReq.builder().collectionName(collectionName).build());
+            Boolean exists = MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> milvusClient.hasCollection(
+                    HasCollectionReq.builder().collectionName(collectionName).build()));
             if (!Boolean.TRUE.equals(exists)) {
                 CreateCollectionReq.CollectionSchema schema =
                         CreateCollectionReq.CollectionSchema.builder().build();
@@ -174,13 +175,13 @@ public class MilvusCollectionHelper {
                                         .build()
                         ))
                         .build();
-                milvusClient.createCollection(req);
+                MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> { milvusClient.createCollection(req); return null; });
                 log.info("Milvus hybrid collection created: {}", collectionName);
             }
-            milvusClient.loadCollection(LoadCollectionReq.builder()
+            MilvusRpcDeadline.call(milvusProperties.getRpcDeadlineMs(), () -> { milvusClient.loadCollection(LoadCollectionReq.builder()
                     .collectionName(collectionName)
                     .async(false)
-                    .build());
+                    .build()); return null; });
             log.info("Milvus hybrid collection loaded: {}", collectionName);
         } catch (BizException ex) {
             throw ex;

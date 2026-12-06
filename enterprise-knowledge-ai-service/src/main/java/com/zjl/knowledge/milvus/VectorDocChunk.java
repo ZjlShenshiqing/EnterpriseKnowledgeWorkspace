@@ -26,6 +26,9 @@ public class VectorDocChunk {
      */
     private String content;
 
+    /** 原始正文；为空时使用 content。 */
+    private String sourceContent;
+
     /**
      * 切片在原文档中的序号，从 0 递增
      */

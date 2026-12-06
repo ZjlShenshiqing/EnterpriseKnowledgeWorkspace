@@ -86,6 +86,36 @@ class VectorSyncServiceImplHybridTest {
     }
 
     @Test
+    void shadowSearchUsesCandidateCollectionWithoutWritingVectors() {
+        KbDocument document = document();
+        when(kbMilvusRoutingService.embeddingModelOrDefault(document)).thenReturn("");
+        when(embeddingService.embed("query")).thenReturn(List.of(0.1f, 0.2f));
+        when(chunkVectorStore.search(eq("candidate_v2"), org.mockito.ArgumentMatchers.any(float[].class),
+                eq(5), org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
+        service.searchShadow("query", 5, document, "candidate_v2");
+        verify(chunkVectorStore).search(eq("candidate_v2"), org.mockito.ArgumentMatchers.any(float[].class),
+                eq(5), org.mockito.ArgumentMatchers.any());
+        verify(chunkVectorStore, never()).indexDocumentChunks(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), anyList());
+    }
+
+    @Test
+    void candidateIndexWritesOnlyNewCandidateCollection() {
+        retrievalProperties.setMode(RagRetrievalProperties.RetrievalMode.HYBRID_MILVUS);
+        KbDocument document = document();
+        KbDocumentChunk chunk = new KbDocumentChunk(); chunk.setId(2001L); chunk.setChunkText("text"); chunk.setChunkIndex(0);
+        when(kbMilvusRoutingService.embeddingModelOrDefault(document)).thenReturn("");
+        when(embeddingService.embedBatch(List.of("text"))).thenReturn(List.of(List.of(0.1f, 0.2f)));
+        when(sparseVectorGenerator.generateDocument("text")).thenReturn(Map.of(1L, 1f));
+        String candidate = "kb_candidate_1234567890abcdef1234567890abcdef";
+        retrievalProperties.setMode(RagRetrievalProperties.RetrievalMode.VECTOR_ONLY);
+        service.indexCandidateChunks(document, List.of(chunk), candidate, RagRetrievalProperties.RetrievalMode.HYBRID_MILVUS);
+        verify(milvusVectorWriter).indexHybridChunks(eq(candidate), eq("1001"), anyList());
+        verify(milvusVectorWriter, never()).indexHybridChunks(eq("kb_chunk_hybrid_v1"), eq("1001"), anyList());
+        verify(milvusVectorWriter, never()).deleteByDocumentId(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
     void indexDocumentChunksWritesHybridCollectionWithSparseVectorInHybridMode() {
         retrievalProperties.setMode(RagRetrievalProperties.RetrievalMode.HYBRID_MILVUS);
         KbDocument document = document();
@@ -137,6 +167,28 @@ class VectorSyncServiceImplHybridTest {
                 .containsEntry("document_status", "SUCCESS")
                 .containsEntry("document_enabled", true)
                 .containsEntry("chunk_enabled", true);
+    }
+
+    @Test
+    void syncChunksRebuildsStructuredSearchTextAndPreservesSensitivity() {
+        KbDocument document = document();
+        KbDocumentChunk chunk = new KbDocumentChunk();
+        chunk.setId(2001L);
+        chunk.setChunkIndex(0);
+        chunk.setChunkText("Body");
+        chunk.setMetadataJson("{\"parentNodeId\":\"p\",\"sourceDocumentTitle\":\"Manual\","
+                + "\"headingPath\":\"Section\",\"sensitivityLevel\":\"ADMIN_ONLY\"}");
+        when(kbMilvusRoutingService.embeddingModelOrDefault(document)).thenReturn("");
+        when(kbMilvusRoutingService.collectionForVectorWrite(document)).thenReturn("kb_chunk_embedding");
+        when(embeddingService.embedBatch(List.of("Manual\nSection\nBody"))).thenReturn(List.of(List.of(0.3f)));
+
+        service.syncChunks(document, List.of(chunk));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<VectorDocChunk>> chunks = ArgumentCaptor.forClass(List.class);
+        verify(chunkVectorStore).indexDocumentChunks(eq("kb_chunk_embedding"), eq(1001L), chunks.capture());
+        assertThat(chunks.getValue().get(0).getContent()).isEqualTo("Manual\nSection\nBody");
+        assertThat(chunks.getValue().get(0).getMetadata()).containsEntry("sensitivityLevel", "ADMIN_ONLY");
     }
 
     @Test
